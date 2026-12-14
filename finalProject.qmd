@@ -1,0 +1,511 @@
+---
+title: "Final Project"
+author: "Ben"
+date: 'today'
+format:
+  html:
+    self-contained: true
+    embed-resources: true
+execute:
+  eval: true  # Evaluate code
+  echo: true  # Show code
+  warning: false  # Suppress warnings
+  message: false  # Suppress messages
+  error: true
+---
+
+Loading libraries...
+```{r}
+#| message: false
+#| warning: false
+library(tidyverse)
+library(knitr)
+library(skimr)
+library(calendR)
+library(ggthemes)
+library(naniar)
+library(flextable)
+library(gtExtras)
+```
+
+Importing data
+```{r}
+# Importing PFAS data - top two were recomended for use in working with for the final
+
+# PFAS hazard index data ; PFAS hazard index values in municipal drinking water samples
+hazard_summary <- read_csv("pfas_data/hazard_summary.csv")
+
+# PFAS sites data ; PFAS contamination or investigation sites of interest 
+sites_pfas <- read_csv("pfas_data/pfas_sites.csv")
+
+# Surface water sampling data; PFAS concentrations in surface water samples 
+# surface_pfas <- read_csv("pfas_data/pfas_surface_water_long.csv")
+# 
+# # PFAS concentrations in municipal drinking water samples
+# public_pfas <- read_csv("pfas_data/pfas_public_water_long.csv")
+
+```
+```{r}
+theme_set(ggthemes::theme_few())
+```
+
+
+Reducing the size of the data to work with a more manageable subset.
+This leaves us with 170 observations rather than 1610 for hazard_summary
+```{r}
+# filtering new data to only keep data from oakland(26125), genesee (26049), and kent county(26081)
+
+# setting up a vector to make filtering easier
+counties <- c(26049, 26081, 26125)
+
+local_hazard_summary <- hazard_summary |>
+  filter(geoid %in% counties) 
+
+local_sites_pfas <- sites_pfas |>
+  filter(geoid %in% counties) 
+```
+
+
+## Data dictionary
+
+From the state of Michigan's website:
+
+*PFAS are a large group of man-made chemicals that include perfluorooctanoic acid (PFOA) and perfluorooctanesulfonic acid (PFOS). PFAS have been used globally during the past century in manufacturing, firefighting and thousands of common household and other consumer products. These chemicals are persistent in the environment and in the human body – meaning they don’t break down and they can accumulate over time. In recent years, experts have become increasingly concerned by the potential effects of high concentrations of PFAS on human health.*
+
+
+The following dictionary describes data collected from the Department of Environment, Great Lakes, and Energy (EGLE) that was used in the analysis. Specifically, the data used comes from the PFAS water supply hazard index and PFAS sites datasets.
+
+```{r}
+#| label: tbl-data-dictionary
+#| tbl-cap: "Data Dictionary for Relevant Variables in EGLE Datasets"
+
+
+# Creating a tibble data dictionary with the variables used for analysis from hazard_summary and sites_pfas
+
+data_dictionary <- tibble(variable = c(
+    "geoid", "system_name", "system_type", "sample_date", "pfhxs_result",
+    "pfna_result", "hfpoda_result", "pfbs_result", "hazard_index",
+    "facility", "county", "zip_code", "type", "location", "facility_date",
+    "site_background", "drinking_water_information", "anticipated_activities"
+  ),
+  definition = c("State (first 2 digits) and county (last 3 digits) FIPS code (double)",
+    "Name of the water supply system (character)",
+    "Type of water supply system (character)",
+    "Date the sample was collected (date-time)",
+    "PFHxS concentration, in parts per trillion (double)",
+    "PFNA concentration, in parts per trillion (double)",
+    "HFPO-DA concentration, in parts per trillion (double)",
+    "PFBS concentration, in parts per trillion (double)",
+    "Unitless combined health concern measure; values above 1 exceed the EPA limit (double)",
+    "Name of the site (character)",
+    "County where the site is located (character)",
+    "ZIP code where the project is located (double)",
+    "Kind of site (character)",
+    "Geographic description of the site location (character)",
+    "Date the site was published on the state's PFAS response website (character)",
+    "Background information about the site (character)",
+    "Information about drinking water quality and safety (character)",
+    "The state's planned or upcoming activities for the site (character)"))
+
+gt::gt(data_dictionary) |>
+  gt_theme_538()
+```
+
+```{r}
+# setting list of sites_pfas variables relevant for analysis
+
+relevant_sites_vars <- c("geoid",
+    "facility", "county", "zip_code", "type", "location", "facility_date",
+    "site_background", "drinking_water_information", "anticipated_activities")
+```
+
+
+```{r}
+# Using glimpse to see data type of each column/variable as well as factor levels
+# Ref: https://casrai.org/guides/select-in-r for selecting subset from list of var names
+sites_pfas|>
+  select(all_of(relevant_sites_vars)) |>
+  glimpse()
+
+glimpse(hazard_summary)
+```
+
+```{r}
+# Using skim function to display number of rows, columns, and missing patterns
+
+sites_pfas|>
+  select(all_of(relevant_sites_vars)) |>
+  skim()
+
+skim(hazard_summary)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 12
+
+# Displaying the most commonly na columns with a lollipop chart
+sites_pfas |>
+  select(site_background, drinking_water_information, anticipated_activities, location, facility_date, zip_code) |>
+  gg_miss_var( 
+            show_pct = TRUE) +
+  theme(axis.text.y = element_text(size = 8, face = "bold"))
+```
+```{r}
+# Displaying the most common set of na columns and their frequency with an upset chart
+sites_pfas |>
+  select(site_background, drinking_water_information, anticipated_activities, location, facility_date, zip_code) |>
+  gg_miss_upset(nsets = 6)
+```
+Of our two main datasets (sites and hazard index), the sites data is the only one with significant na values. Visualizing this shows that site_background, drinking_water_information, and anticipated_activities are null more often than not, and are often null together, while sometimes including location or facility date. anticipated_activities isn't a variable of interest for any modeling, and drinking_water_information tells a similar story to data available in the hazard index dataset. The amount of missing data for site_background will impact the validity of any patterns found when parsing the string for patterns in word count. Other parts of this analysis will be largely unaffected.
+
+With such a small number of missing values for key variables such as hazard_index,
+missing values will simply be dropped. As for interpreting the site_background
+values, we will have to understand that the large missingness may not be missing completely
+at random, so the story that it tells with the data we have may not be a fair 
+representation of the population.
+
+
+## Data Cleaning
+
+### Merging Data Sets
+
+Merging sites_pfas and hazard_summary to get descriptive site data
+```{r}
+# First summarize tables and group them by county (geoid) for countys with more than one sampling site
+# This is done for a one-one relationship between tables
+
+# grab the number of sites in each county
+aggregated_sites <- sites_pfas |>
+  group_by(geoid) |>
+  summarize(n_sites = n(),
+            landfill_rate = mean(type == "Landfill", na.rm = TRUE))
+
+# grab the number of sites in each county
+aggregated_hazards <- hazard_summary |>
+  group_by(geoid) |>
+  summarize(mean_pfbs_result = mean(pfbs_result),
+            mean_pfhxs_result = mean(pfhxs_result),
+            mean_hazard_index = mean(hazard_index),
+            sd_hazard_index = sd(hazard_index, na.rm = TRUE),
+            n_samples = n())
+            
+
+# Merge sites and hazard data
+county_pfas_data <- aggregated_sites |>
+  inner_join(aggregated_hazards, by = "geoid")
+
+# Mutate a county column - note: we didn't group by county due to spelling inconsistencies
+county_pfas_data <- county_pfas_data |>
+  filter(geoid %in% counties) |>
+  mutate(county = case_when(geoid == 26049 ~ "Genesee",
+                            geoid == 26081 ~ "Kent",
+                            geoid == 26125 ~ "Oakland")) 
+
+local_hazard_summary <- local_hazard_summary |>
+  filter(geoid %in% counties) |>
+  mutate(county = case_when(geoid == 26049 ~ "Genesee",
+                            geoid == 26081 ~ "Kent",
+                            geoid == 26125 ~ "Oakland")) 
+```
+
+
+Displaying hazard index by county (water source)
+```{r}
+county_pfas_data |>
+  arrange(mean_hazard_index) |>
+  ggplot(aes(x = fct_reorder(county, mean_hazard_index, .desc = TRUE),
+             y = mean_hazard_index,
+             fill = county)) +
+  geom_col() +
+  scale_fill_viridis_d() +
+  labs(title = "Hazard Index and Landfill Sites by bounty",
+       y = "Average Hazard Index",
+       x = "County",
+       caption = "Data Source: Michigan PFAS Data, collected by EGLE")
+```
+
+### String Manipulation 
+```{r}
+# use a stringr function to make a new column called water_supply_system that contains a more descriptive version of the respective system_type
+
+hazard_summary <- hazard_summary |>
+  mutate(water_supply_system = str_replace_all(
+    system_type,
+    c("^ADFSTC$"  = "Adult foster care",
+      "^CHLCMP$"  = "Children's camp",
+      "^DAYCARE$" = "Daycare center",
+      "^INDUS$"   = "Industrial facility",
+      "^MEDCAR$"  = "Medical care facility",
+      "^MUN$"     = "Municipal",
+      "^SCH$"     = "School")
+  ))
+```
+```{r}
+# counting the number of times "landfill" appears in the background string for each site to associate a potential cause with issues
+sites_pfas |>
+  filter(!is.na(site_background)) |>
+  mutate(contaminated_count = str_count(site_background,
+                                        pattern = regex("landfill", ignore_case = TRUE))) |>
+  arrange(desc(contaminated_count)) |>
+  select(facility, contaminated_count) |>
+  slice_head(n = 10)
+```
+
+```{r}
+# use the str_detect function to see if they are working with DHHS.
+
+sites_pfas |>
+  filter(!is.na(anticipated_activities)) |>
+  mutate(mentions_dhhs = str_detect(anticipated_activities,
+                                    pattern = regex("DHHS", ignore_case = TRUE))) |>
+  arrange(desc(mentions_dhhs)) |>
+  select(facility, mentions_dhhs) |>
+  slice_head(n = 10)
+
+```
+
+### Date Time Functions
+```{r}
+# use the year function to extract and group by the year of sample collections, and visualize via a line chart by year for a particular location
+local_hazard_summary |>
+  mutate(sample_year = year(sample_date)) |>
+  group_by(sample_year, geoid) |>
+  summarize(mean_hazard_index = mean(hazard_index)) |>
+  filter(geoid == 26125) |>
+  ggplot(aes(x = sample_year, y = mean_hazard_index)) +
+  geom_col(fill = "firebrick") +
+  labs(title = "Hazard summary by year for Oakland County",
+       x = "Year",
+       y = "Hazard Index",
+       caption = "Data Source: Michigan PFAS Data, collected by EGLE")
+```
+
+```{r}
+# use the month function on a particular year across all locations to visualize mean hazard summaries
+hazard_summary |>
+  filter(year(sample_date) == 2021) |>
+  mutate(sample_month = month(sample_date, label = TRUE)) |>
+  group_by(sample_month) |>
+  summarize(mean_hazard_index = mean(hazard_index)) |>
+  ggplot(aes(x = sample_month, y = mean_hazard_index)) +
+  geom_col(fill = "firebrick") +
+  labs(title = "Hazard summary by Month (2021)",
+       x = "Month",
+       y = "Hazard Index",
+       caption = "Data Source: Michigan PFAS Data, collected by EGLE")
+```
+The above visualization didn't tell much of a story, and the function used was quite similar to the year function above it, so now we'll mutate a new column in the dataset called approx_date that rounds the date to the nearest first of the month using the round_date function. This will allow for easier and better aggregations.
+```{r}
+hazard_summary <- hazard_summary |>
+  mutate(sample_date = as_date(ymd_hms(sample_date)),
+         approx_date = round_date(sample_date, unit = "month"))
+```
+
+
+## Exploratory Data Analysis
+
+### Tables of Summary Statistics
+
+Hazard index by county and water system type
+```{r}
+#| label: tbl-hazard-by-county
+#| tbl-cap: "Hazard index by county and water system type for Kent, Genesee, and Oakland county Michigan"
+
+
+local_hazard_summary |>
+  mutate(county = case_when(geoid == 26049 ~ "Genesee",
+                            geoid == 26081 ~ "Kent",
+                            geoid == 26125 ~ "Oakland")) |>
+  group_by(county, system_type) |>
+  summarize(n_sites = n(),
+            mean_pfbs_result = mean(pfbs_result),
+            mean_pfhxs_result = mean(pfhxs_result),
+            mean_hazard_index = mean(hazard_index),
+            sd_hazard_index = sd(hazard_index, na.rm = TRUE)) |>
+  ungroup() |>
+  slice_head(n = 15) |>
+  flextable() |>
+  colformat_double(digits = 3) |> 
+  theme_vanilla()
+```
+
+Hazard index of Michigan public water samples by year
+```{r}
+#| label: tbl-hazard-by-year
+#| tbl-cap: "Hazard index by year for Oakland county Michigan"
+
+# TODO: fix the year in the table
+
+# using local summary data and grouping by year to view aggregate data by year
+local_hazard_summary |>
+  mutate(sample_year = year(sample_date)) |>
+  group_by(sample_year, geoid) |>
+  summarize(mean_pfbs_result = mean(pfbs_result),
+            mean_pfhxs_result = mean(pfhxs_result),
+            mean_hazard_index = mean(hazard_index),
+            sd_hazard_index = sd(hazard_index, na.rm = TRUE)) |>
+  filter(geoid == 26125) |>
+  ungroup() |>
+  select(-geoid) |>
+  flextable() |>
+  colformat_double(digits = 3) |> 
+  theme_vanilla()
+```
+
+
+### Data Visualizations
+
+Viewing Hazard Index by water supply system
+```{r}
+# creating a geom_col chart to display hazard index by water supply system
+hazard_summary |>
+  group_by(water_supply_system) |>
+  summarize(mean_hazard_index = mean(hazard_index)) |>
+  arrange(mean_hazard_index) |>
+  ggplot(aes(x = fct_reorder(water_supply_system, mean_hazard_index, .desc = TRUE),
+             y = mean_hazard_index)) +
+  geom_col(fill = "firebrick") +
+  labs(title = "Hazard Index by Water Supply System",
+       y = "Average Hazard Index",
+       x = "Water Supply System",
+       caption = "Data Source: Michigan PFAS Data, collected by EGLE") + 
+    theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1))  # rotate labels
+```
+This bar chart gives insight into which water supply systems most commonly have dangerous levels of PFAS. The office supply system has a significantly higher mean than any other supply system. After looking into this, this could be because offices usually only start their own water supply system when public municipal systems don't reach their area. With them being responsible for their own system, it isn't surprising that a poorly maintained water system in a rural area could lead to poor water quality.
+
+pfbs x pfhxs(scatter plot)
+```{r}
+# comparing pfbs and pfhxs levels with a scatter plot
+hazard_summary |>
+  ggplot(aes(x = pfbs_result, y = pfhxs_result)) +
+  geom_point() +
+  labs(title = "pfhxs by pfbs",
+       y = "PFHXS",
+       x = "PFBS",
+       caption = "Data Source: Michigan PFAS Data, collected by EGLE")
+```
+The scatter plot shows no clear linear relationship between PFBS and PFHXS, following the levels of hazard index with a large number of observations close to zero, and a handful of outliers that have a strong influence on the mean.
+
+Hazard index by year for Oakland County
+```{r}
+# Hazard Index by year for Oakland county with geom_line
+local_hazard_summary |>
+  mutate(sample_year = year(sample_date)) |>
+  group_by(sample_year, geoid) |>
+  summarize(mean_hazard_index = mean(hazard_index)) |>
+  filter(geoid == 26125) |>
+  ggplot(aes(x = sample_year, y = mean_hazard_index)) +
+  geom_line(color = "firebrick") +
+  labs(title = "Hazard index by year for Oakland County",
+       x = "Year",
+       y = "Hazard Index",
+       caption = "Data Source: Michigan PFAS Data, collected by EGLE")
+```
+The line chart shows the rapid increase in the hazard index for Oakland county from 2019 to 2020. There was a steady decline in 2021 and a sudden drop off in 2022. This suggests an event could have taken place between the 2019 and 2020 readings that would have caused such a rapid increase.
+
+
+Histogram of number of samples by approximate sample date
+```{r}
+# Creating a histogram for sample date distirbution
+# Ref: Claude found scale_x_date function to get better x-axis labeling
+hazard_summary |>
+  ggplot(aes(x = approx_date)) +
+  geom_histogram(color = "white") +
+  scale_x_date(date_breaks = "12 months", date_labels = "%b %Y") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05))) +
+  labs(title = "Sample Date Distribution",
+       x = "Date",
+       y = "Number of Samples",
+       caption = "Data Source: Michigan PFAS Data, collected by EGLE")
+```
+The histogram shows that the number of tests have decreased over time, and that a small seasonal effect is present.
+
+hazard index values by county (side-by-side boxplot)
+```{r}
+local_hazard_summary |>
+  ggplot(aes(x = county, y = hazard_index, fill = county)) +
+  geom_boxplot() +
+  scale_fill_viridis_d() +
+  labs(title = "Hazard Index Values by County",
+       x = "County",
+       y = "Mean Hazard Rate",
+       caption = "Data Source: Michigan PFAS Data, collected by EGLE")
+```
+The boxplot shows that the majority of all hazard_indexes are near zero, with a key difference in counties being held in the number and magnitude of outliers, with Oakland and Kent county both having many, while Genesee doesn't show any high values.
+
+## Permutation or Randomization Test 
+comparing municipal and school hazard index levels
+
+H0: The mean hazard index is not greater for municipal water systems than school water systems in Michigan
+
+HA: The mean hazard index is greater for municipal water systems than school water systems in Michigan
+
+```{r}
+# Implementing a two-sample t-test for 500 permutations of samples to create the null distribution of test statistics for the randomization test
+set.seed(42)
+
+# Number of permutations to do
+n_permutations <- 500
+
+# Instantiating vector for test statistics
+permutation_statistics <- vector(length = n_permutations)
+
+# keeping only Kent and Oakland county
+permutation_data <- hazard_summary |>
+  filter(water_supply_system == "Municipal" | water_supply_system == "School")
+
+count(permutation_data, water_supply_system)
+
+# Observed statistic
+ttest_result <- t.test(hazard_index ~ water_supply_system,
+                       data = permutation_data,
+                       alternative = "greater") |>
+  broom::tidy()
+  
+# Calculating t-test statistic for each permutation
+for(p in 1:n_permutations) {
+  permutation_statistics[p] <- t.test(formula = hazard_index ~ water_supply_system,
+                                      alternative = "greater",
+                                      data = permutation_data |> 
+    mutate(water_supply_system = sample(water_supply_system, replace = FALSE))) |> 
+    broom::tidy() |> 
+    pull(statistic)
+}
+```
+
+```{r}
+p_value <- mean(permutation_statistics >= ttest_result$statistic)
+
+p_value
+```
+
+```{r}
+tibble(value = permutation_statistics) |>
+  ggplot(aes(x = value)) + 
+  geom_histogram(color = "white") + 
+  geom_vline(xintercept = quantile(permutation_statistics, probs = 0.95),
+             color = "firebrick", linetype = "solid") +
+  geom_vline(xintercept = quantile(ttest_result$statistic, probs = 0.95),
+             color = "dodgerblue", linetype = "dotted") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.1))) +
+  labs(title = "Randomization null distribution: Municipal vs. School Hazard Index",
+       subtitle = "500 permutations",
+       x = "Test Statistic",
+       y = "Frequency") + 
+  theme(legend.position = "bottom")
+```
+500 permutations of the permutation data consisting of municipal vs school water systems produced a test statistic of t = 0.8660303, and a p-value of p = 0.324, not providing significant evidence at the 5% significance level to reject the null hypothesis. For this reason, we fail to reject the null hypothesis that states the mean hazard index is not greater for municipal water systems than school water systems in Michigan
+
+
+## Conclusions / Main Takeaways
+Through the numerous statistical analysis performed, we can see that location and type of sampling site seems to have a correlation with the hazard index. Kent county has the highest pfas level of the counties of interest (Kent, Oakland, Genesee), while Genesee has a remarkably low pfas level.
+
+Looking at the hazard_index by date, it shows that levels can climb and fall rather quickly for a county.
+
+Looking at the results by water system type we can see that municipal water sources are most commonly tested, with a notable amount of testing done on school and daycare water systems. Surprisingly, across all water systems and counties, office has the highest average hazard index. Through our Monte Carlo simulation, we were not able to determine that municipal water systems have a higher mean hazard index level than school water systems, despite the observed mean being larger.
+
+One limitation of this analysis was that readings were not able to be linked to PFAS sites directly, only that they were in the same county.
+
+## Contributions of Each Group Member
+This was a solo project completed by Ben Grob.
