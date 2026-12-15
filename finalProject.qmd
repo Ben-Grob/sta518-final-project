@@ -49,6 +49,9 @@ sites_pfas <- read_csv("pfas_data/pfas_sites.csv")
 theme_set(ggthemes::theme_few())
 ```
 
+```{r}
+# theme_few(base_size = 18)
+```
 
 Reducing the size of the data to work with a more manageable subset.
 This leaves us with 170 observations rather than 1610 for hazard_summary
@@ -156,6 +159,7 @@ sites_pfas |>
 sites_pfas |>
   select(site_background, drinking_water_information, anticipated_activities, location, facility_date, zip_code) |>
   gg_miss_upset(nsets = 6)
+  # theme(text = element_text(size = 18))
 ```
 Of our two main datasets (sites and hazard index), the sites data is the only one with significant na values. Visualizing this shows that site_background, drinking_water_information, and anticipated_activities are null more often than not, and are often null together, while sometimes including location or facility date. anticipated_activities isn't a variable of interest for any modeling, and drinking_water_information tells a similar story to data available in the hazard index dataset. The amount of missing data for site_background will impact the validity of any patterns found when parsing the string for patterns in word count. Other parts of this analysis will be largely unaffected.
 
@@ -219,10 +223,11 @@ county_pfas_data |>
              fill = county)) +
   geom_col() +
   scale_fill_viridis_d() +
-  labs(title = "Hazard Index and Landfill Sites by bounty",
+  labs(title = "Hazard Index by county",
        y = "Average Hazard Index",
        x = "County",
-       caption = "Data Source: Michigan PFAS Data, collected by EGLE")
+       caption = "Data Source: Michigan PFAS Data, collected by EGLE") +
+  theme(legend.position = "none", text = element_text(size = 18))
 ```
 
 ### String Manipulation 
@@ -267,21 +272,6 @@ sites_pfas |>
 
 ### Date Time Functions
 ```{r}
-# use the year function to extract and group by the year of sample collections, and visualize via a line chart by year for a particular location
-local_hazard_summary |>
-  mutate(sample_year = year(sample_date)) |>
-  group_by(sample_year, geoid) |>
-  summarize(mean_hazard_index = mean(hazard_index)) |>
-  filter(geoid == 26125) |>
-  ggplot(aes(x = sample_year, y = mean_hazard_index)) +
-  geom_col(fill = "firebrick") +
-  labs(title = "Hazard summary by year for Oakland County",
-       x = "Year",
-       y = "Hazard Index",
-       caption = "Data Source: Michigan PFAS Data, collected by EGLE")
-```
-
-```{r}
 # use the month function on a particular year across all locations to visualize mean hazard summaries
 hazard_summary |>
   filter(year(sample_date) == 2021) |>
@@ -295,7 +285,7 @@ hazard_summary |>
        y = "Hazard Index",
        caption = "Data Source: Michigan PFAS Data, collected by EGLE")
 ```
-The above visualization didn't tell much of a story, and the function used was quite similar to the year function above it, so now we'll mutate a new column in the dataset called approx_date that rounds the date to the nearest first of the month using the round_date function. This will allow for easier and better aggregations.
+The above visualization didn't tell much of a story, and the function used was quite similar to the year function above it, so now we'll mutate a new column in the dataset called approx_date that rounds the date to the nearest first of the month using the round_date function. This will allow for easier and better aggregations. A second visualization was made in the main data visualization section (Hazard index by year for Oakland county).
 ```{r}
 hazard_summary <- hazard_summary |>
   mutate(sample_date = as_date(ymd_hms(sample_date)),
@@ -310,9 +300,9 @@ hazard_summary <- hazard_summary |>
 Hazard index by county and water system type
 ```{r}
 #| label: tbl-hazard-by-county
-#| tbl-cap: "Hazard index by county and water system type for Kent, Genesee, and Oakland county Michigan"
+#| tbl-cap: "Table 1: Hazard index by county and water system type for Oakland county Michigan"
 
-
+# Filtering for Oakland county only because all three counties left us with too many rows
 local_hazard_summary |>
   mutate(county = case_when(geoid == 26049 ~ "Genesee",
                             geoid == 26081 ~ "Kent",
@@ -324,7 +314,7 @@ local_hazard_summary |>
             mean_hazard_index = mean(hazard_index),
             sd_hazard_index = sd(hazard_index, na.rm = TRUE)) |>
   ungroup() |>
-  slice_head(n = 15) |>
+  filter(county == "Oakland") |>
   flextable() |>
   colformat_double(digits = 3) |> 
   theme_vanilla()
@@ -333,7 +323,7 @@ local_hazard_summary |>
 Hazard index of Michigan public water samples by year
 ```{r}
 #| label: tbl-hazard-by-year
-#| tbl-cap: "Hazard index by year for Oakland county Michigan"
+#| tbl-cap: "Table 2: Hazard index by year for Oakland county Michigan"
 
 # TODO: fix the year in the table
 
@@ -344,12 +334,14 @@ local_hazard_summary |>
   summarize(mean_pfbs_result = mean(pfbs_result),
             mean_pfhxs_result = mean(pfhxs_result),
             mean_hazard_index = mean(hazard_index),
-            sd_hazard_index = sd(hazard_index, na.rm = TRUE)) |>
+            sd_hazard_index = sd(hazard_index, na.rm = TRUE), 
+            n = n()) |>
   filter(geoid == 26125) |>
   ungroup() |>
   select(-geoid) |>
   flextable() |>
   colformat_double(digits = 3) |> 
+  colformat_double(j = "sample_year", digits = 0, big.mark = "") |> # claude found this to fix year formatting
   theme_vanilla()
 ```
 
@@ -370,7 +362,7 @@ hazard_summary |>
        y = "Average Hazard Index",
        x = "Water Supply System",
        caption = "Data Source: Michigan PFAS Data, collected by EGLE") + 
-    theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1))  # rotate labels
+    theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1), text = element_text(size = 18))  # rotate labels
 ```
 This bar chart gives insight into which water supply systems most commonly have dangerous levels of PFAS. The office supply system has a significantly higher mean than any other supply system. After looking into this, this could be because offices usually only start their own water supply system when public municipal systems don't reach their area. With them being responsible for their own system, it isn't surprising that a poorly maintained water system in a rural area could lead to poor water quality.
 
@@ -381,8 +373,8 @@ hazard_summary |>
   ggplot(aes(x = pfbs_result, y = pfhxs_result)) +
   geom_point() +
   labs(title = "pfhxs by pfbs",
-       y = "PFHXS",
-       x = "PFBS",
+       y = "PFHXS (ppt)",
+       x = "PFBS (ppt)",
        caption = "Data Source: Michigan PFAS Data, collected by EGLE")
 ```
 The scatter plot shows no clear linear relationship between PFBS and PFHXS, following the levels of hazard index with a large number of observations close to zero, and a handful of outliers that have a strong influence on the mean.
@@ -400,7 +392,8 @@ local_hazard_summary |>
   labs(title = "Hazard index by year for Oakland County",
        x = "Year",
        y = "Hazard Index",
-       caption = "Data Source: Michigan PFAS Data, collected by EGLE")
+       caption = "Data Source: Michigan PFAS Data, collected by EGLE") +
+  theme(text = element_text(size = 18))
 ```
 The line chart shows the rapid increase in the hazard index for Oakland county from 2019 to 2020. There was a steady decline in 2021 and a sudden drop off in 2022. This suggests an event could have taken place between the 2019 and 2020 readings that would have caused such a rapid increase.
 
@@ -417,7 +410,8 @@ hazard_summary |>
   labs(title = "Sample Date Distribution",
        x = "Date",
        y = "Number of Samples",
-       caption = "Data Source: Michigan PFAS Data, collected by EGLE")
+       caption = "Data Source: Michigan PFAS Data, collected by EGLE") + 
+  theme(text = element_text(size = 18))
 ```
 The histogram shows that the number of tests have decreased over time, and that a small seasonal effect is present.
 
@@ -429,8 +423,9 @@ local_hazard_summary |>
   scale_fill_viridis_d() +
   labs(title = "Hazard Index Values by County",
        x = "County",
-       y = "Mean Hazard Rate",
-       caption = "Data Source: Michigan PFAS Data, collected by EGLE")
+       y = "Hazard Index",
+       caption = "Data Source: Michigan PFAS Data, collected by EGLE") +
+  theme(legend.position = "none")
 ```
 The boxplot shows that the majority of all hazard_indexes are near zero, with a key difference in counties being held in the number and magnitude of outliers, with Oakland and Kent county both having many, while Genesee doesn't show any high values.
 
